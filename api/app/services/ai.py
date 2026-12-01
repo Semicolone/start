@@ -38,7 +38,7 @@ bullet_summary는 나중에 복습할 때 보는 요약이므로, 답변의 핵�
         raise HTTPException(status_code=500, detail="AI 분석에 실패했습니다")
 
 
-def generate_monthly_review(year: int, month: int, insights: list) -> dict:
+def generate_monthly_review(year: int, month: int, insights: list, weekly_counts: list) -> dict:
     if not insights:
         return {
             "title": f"{year}년 {month}월 회고",
@@ -51,14 +51,26 @@ def generate_monthly_review(year: int, month: int, insights: list) -> dict:
         }
 
     insights_text = "\n".join([
-        f"- [{i['date']}] Q: {i['question_summary']} (카테고리: {i['category']})"
+        f"- [{i['date']} · {i['week']}] Q: {i['question_summary']} (카테고리: {i['category']})"
         for i in insights
     ])
+
+    week_ranges = ["1~7일", "8~14일", "15~21일", "22일~말일"]
+    weekly_text = "\n".join([
+        f"- {idx + 1}주차({week_ranges[idx]}): {count}개"
+        for idx, count in enumerate(weekly_counts)
+    ])
+    weeks_with_records = [f"{idx + 1}주차" for idx, count in enumerate(weekly_counts) if count > 0]
 
     prompt = f"""{year}년 {month}월의 AI 질문 기록을 분석해서 아래 JSON 형식으로만 반환해주세요. 다른 텍스트는 포함하지 마세요.
 
 질문 기록:
 {insights_text}
+
+주차별 기록 수:
+{weekly_text}
+
+timeline에는 기록이 있는 주차({", ".join(weeks_with_records)})만 넣고, 기록이 0개인 주차는 넣지 마세요. 각 주차의 text는 그 주차에 실제로 남긴 질문만 근거로 작성하세요.
 
 반환 형식:
 {{
@@ -66,10 +78,7 @@ def generate_monthly_review(year: int, month: int, insights: list) -> dict:
     "summary": "이달 전체 흐름을 2-3문장으로 요약",
     "highlight": "가장 인상적인 질문이나 변화 한 문장",
     "timeline": [
-        {{"week": "1주차", "text": "1주차 주요 활동 요약"}},
-        {{"week": "2주차", "text": "2주차 주요 활동 요약"}},
-        {{"week": "3주차", "text": "3주차 주요 활동 요약"}},
-        {{"week": "4주차", "text": "4주차 주요 활동 요약"}}
+        {{"week": "N주차", "text": "그 주차의 주요 활동 요약"}}
     ]
 }}"""
 

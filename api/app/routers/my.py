@@ -179,6 +179,12 @@ def get_keyword_detail(keyword: str, sort: str = "recent", db: Session = Depends
     }
 
 MIN_INSIGHTS_FOR_REVIEW = 3
+WEEK_LABELS = ["1주차", "2주차", "3주차", "4주차"]
+EMPTY_WEEK_TEXT = "기록 없음"
+
+
+def week_index(day: int) -> int:
+    return min((day - 1) // 7, len(WEEK_LABELS) - 1)
 
 
 @router.get("/monthly_review/{year}/{month}")
@@ -224,13 +230,32 @@ def get_monthly_review(year: int, month: int, db: Session = Depends(get_db), cur
     insights_data = [
         {
             "date": i.created_at.strftime("%m/%d"),
+            "week": WEEK_LABELS[week_index(i.created_at.day)],
             "question_summary": i.question_summary or i.question_original[:50],
             "category": categories.get(i.category_id, "기타")
         }
         for i in insights
     ]
 
-    ai_result = generate_monthly_review(year, month, insights_data)
+    week_counts = Counter(week_index(i.created_at.day) for i in insights)
+    weekly_counts = [week_counts.get(idx, 0) for idx in range(len(WEEK_LABELS))]
+
+    ai_result = generate_monthly_review(year, month, insights_data, weekly_counts)
+
+    # 기록 없는 주차는 AI가 쓴 문장이 있어도 버린다 (AI가 없는 흐름을 지어내는 문제 방지)
+    ai_timeline = {
+        item.get("week"): item.get("text")
+        for item in ai_result.get("timeline", [])
+        if isinstance(item, dict)
+    }
+    timeline = [
+        {
+            "week": label,
+            "text": EMPTY_WEEK_TEXT if count == 0
+            else (ai_timeline.get(label) or f"질문 {count}개를 남겼어요."),
+        }
+        for label, count in zip(WEEK_LABELS, weekly_counts)
+    ]
 
     # 전월 대비 카테고리별 변화
     prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
@@ -260,10 +285,11 @@ def get_monthly_review(year: int, month: int, db: Session = Depends(get_db), cur
             "change": change,
         })
 
-    # 이달의 키워드 Top5 (카테고리 구분 없이 전체 합산)
-    category_keywords = aggregate_keywords_by_category(insights, categories)
-    all_keywords = [kw for cat in category_keywords for kw in cat["keywords"]]
-    keyword_top5 = sorted(all_keywords, key=lambda k: k["count"], reverse=True)[:5]
+    keyword_counter = Counter(kw for i in insights for kw in (i.keywords or []))
+    keyword_top5 = [
+        {"keyword": keyword, "count": count}
+        for keyword, count in keyword_counter.most_common(5)
+    ]
 
     return {
         "year": year,
@@ -274,7 +300,7 @@ def get_monthly_review(year: int, month: int, db: Session = Depends(get_db), cur
         "title": ai_result.get("title"),
         "summary": ai_result.get("summary"),
         "highlight": ai_result.get("highlight"),
-        "timeline": ai_result.get("timeline", []),
+        "timeline": timeline,
         "category_changes": category_changes,
         "keyword_top5": keyword_top5,
     }
